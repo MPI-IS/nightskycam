@@ -12,7 +12,8 @@ from nightskycam_serialization.status import AsiCamRunnerEntries
 from nightskyrunner.config import Config
 from nightskyrunner.status import State, Status, wait_for_status
 
-from nightskycam.aperture.runner import ApertureRunner, adapter
+from nightskycam.aperture.runner import (_SET_REPEATS, ApertureRunner,
+                                         _set_adapter, adapter)
 from nightskycam.utils.test_utils import (ConfigTester, configuration_test,
                                           get_manager, runner_started,
                                           wait_for)
@@ -26,11 +27,13 @@ from nightskycam.utils.test_utils import (ConfigTester, configuration_test,
 class _MockedHardware:
     focus: int = -1
     aperture: adapter.Aperture = adapter.Aperture.MIN
+    calls: int = 0
 
 
 def mock_set(focus: int, aperture: adapter.Aperture) -> None:
     _MockedHardware.focus = focus
     _MockedHardware.aperture = aperture
+    _MockedHardware.calls += 1
 
 
 def _datetime_now_time():
@@ -58,6 +61,36 @@ def test_mocked_functions() -> None:
     adapter.set(400, adapter.Aperture.V1)
     assert _MockedHardware.focus == 400
     assert _MockedHardware.aperture == adapter.Aperture.V1
+
+
+def test_set_adapter_repeats() -> None:
+    _MockedHardware.calls = 0
+    _set_adapter(400, adapter.Aperture.V1)
+    assert _MockedHardware.calls == _SET_REPEATS
+    assert _SET_REPEATS >= 2
+
+
+def test_set_adapter_tolerates_partial_failure(mocker) -> None:
+    # a failed attempt must not prevent the next one, and must not
+    # be reported as an error if another attempt went through.
+    _MockedHardware.aperture = adapter.Aperture.MIN
+    attempts = iter([RuntimeError("spi failure"), None])
+
+    def _flaky(focus: int, aperture: adapter.Aperture) -> None:
+        outcome = next(attempts)
+        if outcome is not None:
+            raise outcome
+        mock_set(focus, aperture)
+
+    mocker.patch(__name__ + ".adapter.set", side_effect=_flaky)
+    _set_adapter(400, adapter.Aperture.V1)
+    assert _MockedHardware.aperture == adapter.Aperture.V1
+
+
+def test_set_adapter_raises_if_all_attempts_fail(mocker) -> None:
+    mocker.patch(__name__ + ".adapter.set", side_effect=RuntimeError("spi failure"))
+    with pytest.raises(RuntimeError):
+        _set_adapter(400, adapter.Aperture.V1)
 
 
 # --------------------------------------------------------------

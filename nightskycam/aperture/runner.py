@@ -22,6 +22,26 @@ class Opening(Enum):
     UNSET = 2
 
 
+_SET_REPEATS = 2
+
+
+def _set_adapter(focus: int, aperture: adapter.Aperture) -> None:
+    """
+    Calls adapter.set several times. The adapter does not acknowledge
+    the SPI commands it receives, so a command lost on the way is silent:
+    the call returns successfully while the hardware did not move.
+    The values are absolute, so sending them more than once is harmless.
+    """
+    errors: list[Exception] = []
+    for _ in range(_SET_REPEATS):
+        try:
+            adapter.set(focus, aperture)
+        except Exception as e:
+            errors.append(e)
+    if len(errors) == _SET_REPEATS:
+        raise errors[-1]
+
+
 def _to_time(config_time: str) -> Optional[datetime_time]:
     # Cast config_time to datetime.time.
     # config_time is expected in format "HOUR:MINUTE".
@@ -102,7 +122,7 @@ class ApertureRunner(ThreadRunner):
         if self._opening in (Opening.OPENED, Opening.UNSET):
             self.log(Level.info, f"closing aperture: {reason}")
             try:
-                adapter.set(focus, adapter.Aperture.MIN)
+                _set_adapter(focus, adapter.Aperture.MIN)
             except Exception as e:
                 raise RuntimeError(f"failed to close aperture: {e}")
             else:
@@ -116,7 +136,7 @@ class ApertureRunner(ThreadRunner):
         ):
             self.log(Level.info, f"opening aperture (focus: {focus}): {reason}")
             try:
-                adapter.set(focus, adapter.Aperture.MAX)
+                _set_adapter(focus, adapter.Aperture.MAX)
             except Exception as e:
                 raise RuntimeError(f"failed to set focus and open aperture: {e}")
             else:
