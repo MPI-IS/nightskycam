@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Generator
 
 import pytest
+import tomli
 import tomli_w
 from nightskycam_serialization.config import serialize_config_update
 from nightskyrunner.config import Config
@@ -210,3 +211,69 @@ def test_config_update_runner_incorrect_token(incorrect_token, tmp_dir) -> None:
             # waiting for the runner to switch to error mode
             # due to incorrect token
             wait_for_status(ConfigUpdateRunner.__name__, State.error, timeout=2.0)
+
+
+def _read_toml(toml_path: Path) -> Config:
+    # the configuration as currently written in the
+    # configuration file of the runner.
+    with open(toml_path, "rb") as f:
+        return tomli.load(f)
+
+
+@pytest.mark.parametrize("update_pause", [None, False])
+def test_config_update_runner_pause(update_pause, tmp_dir) -> None:
+    """
+    Testing the 'pause' key is kept if the received configuration
+    does not mention it, but overwritten if it does.
+    """
+
+    test_runner_config_file = tmp_dir / "test_runner_config.toml"
+    test_runner_config = TestRunner.default_config()
+    # 'pause' is set locally, but will not be part of the
+    # configuration sent by the server (except if update_pause
+    # is not None)
+    test_runner_config["pause"] = True
+    with open(test_runner_config_file, "wb") as f:
+        tomli_w.dump(test_runner_config, f)
+
+    config: Config = {
+        "frequency": 5.0,
+        "url": f"ws://{URL}:{PORT}",
+        "token": "testtoken",
+    }
+
+    with get_manager(
+        (ConfigUpdateRunner, config), (TestRunner, test_runner_config_file)
+    ):
+        wait_for(runner_started, True, args=(ConfigUpdateRunner.__name__,))
+        with websocket_server(PORT) as ws_server:
+            queue_receive, queue_send, nb_clients = ws_server
+            wait_for(nb_clients, 1)
+            for runner_class in (ConfigUpdateRunner, TestRunner):
+                wait_for_status(runner_class.__name__, State.running, timeout=2.0)
+
+            # the configuration sent by the server: it does not have
+            # the 'pause' key (unless update_pause is not None).
+            set_value = 20
+            new_config = TestRunner.default_config()
+            new_config["value"] = set_value
+            if update_pause is not None:
+                new_config["pause"] = update_pause
+            config_update_message = serialize_config_update(
+                TestRunner.__name__,
+                new_config,
+                token=str(config["token"]),
+            )
+            queue_send.put(config_update_message)
+
+            # waiting for the configuration to be applied
+            wait_for(_get_status_value, set_value)
+
+            # if the server did not mention 'pause', the local value
+            # must have been kept. If it did, the value of the server
+            # must have been applied.
+            expected_pause = True if update_pause is None else update_pause
+            wait_for(
+                lambda: _read_toml(test_runner_config_file).get("pause"),
+                expected_pause,
+            )

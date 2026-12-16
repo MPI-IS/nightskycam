@@ -21,6 +21,11 @@ from nightskyrunner.wait_interrupts import RunnerWaitInterruptors
 from ..utils.formating import format_seconds
 from ..utils.websocket_manager import WebsocketReceiverMixin, auth_params
 
+# Keys which are not overwritten by a configuration update
+# that does not mention them, i.e. the value currently used
+# by the runner is kept (see _keep_local_keys).
+_KEEP_LOCAL_KEYS = ("pause",)
+
 
 def _generate_random_string(length: int = 10) -> str:
     # generates a 10 characters long random string
@@ -28,6 +33,22 @@ def _generate_random_string(length: int = 10) -> str:
     characters = string.ascii_letters + string.digits
     random_string = random.choices(characters, k=length)
     return "".join(random_string)
+
+
+def _keep_local_keys(
+    current_config: Config, new_config: Dict[str, Any]
+) -> Dict[str, Any]:
+    # A configuration update overwrites the configuration file of the
+    # runner, i.e. keys that are set locally but absent from the update
+    # are dropped. The keys listed in _KEEP_LOCAL_KEYS are exempted from
+    # this: if the update does not mention them, their current local value
+    # is kept (if the update does mention them, it wins, as for any other
+    # key).
+
+    for key in _KEEP_LOCAL_KEYS:
+        if key not in new_config and key in current_config:
+            new_config[key] = current_config[key]
+    return new_config
 
 
 @status_error
@@ -44,6 +65,13 @@ class ConfigUpdateRunner(ThreadRunner, WebsocketReceiverMixin):
     This assumes the runner to update uses
     a [nightskyrunner.config_toml.DynamicTomlConfigGetter]() for getting
     its configuration (which is the default behavior).
+
+    The new configuration replaces the current one, i.e. keys that are
+    set in the configuration file of the runner but absent from the
+    received configuration are dropped. The exception to this are the
+    keys listed in _KEEP_LOCAL_KEYS (currently: "pause"), for which the
+    current local value is kept if the received configuration does not
+    mention them.
 
 
     Configuration keys:
@@ -188,6 +216,10 @@ class ConfigUpdateRunner(ThreadRunner, WebsocketReceiverMixin):
             except KeyError:
                 continue
             else:
+                # some keys (e.g. "pause") must not be dropped if the
+                # update does not mention them.
+                new_config = _keep_local_keys(current_config, new_config)
+
                 # will be given a value if the received configuration can
                 # not be dumped in toml format
                 error: Optional[str] = None
