@@ -20,7 +20,7 @@ from nightskycam.utils.night import is_night
 from nightskycam.utils.weather import Weather, get_weather
 
 from .ip import get_IPs
-from .wlan import get_wlan_info, WlanInfo
+from .wlan import WlanInfo, get_wlan_info
 
 # must be the same value as in nightskycam_images.constants.TIME_FORMAT
 TIME_FORMAT: str = "%H:%M:%S"
@@ -198,12 +198,14 @@ class LocationInfoRunner(ThreadRunner):
         location["IPs"] = ", ".join([ip for ip in get_IPs() if "127.0.0.1" not in ip])
 
         # wlan (ssid, signal, bitrate)
-        wlan_info: Optional[WlanInfo] = get_wlan_info()
-        if wlan_info is None:
-            wlan = "not connected"
-        else:
-            wlan = str(wlan_info)
-        location["wlan"] = str(wlan)
+        try:
+            wlan_info: Optional[WlanInfo] = get_wlan_info()
+            # None: the system has no wireless interface at all
+            location["wlan"] = str(wlan_info) if wlan_info else "no wireless interface"
+        except Exception as e:
+            # a wireless interface exists, but its status could not be read
+            location["wlan"] = "unknown"
+            errors.append(f"{type(e)}: failed to read wlan information: {e}")
 
         # local time
         location["local_time"] = datetime.now().strftime(TIME_FORMAT)
